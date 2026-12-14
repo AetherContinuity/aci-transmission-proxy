@@ -60,3 +60,18 @@ itself, before the worker even runs on a hit. TTL is per-`ds`, matched to
 that dataset's own update cadence (see `ttlForDs` in worker.js): 3 min for
 real-time telemetry, 1 h for daily/weekly/static values, 5 min default for
 everything in between (mostly the 15-min series).
+
+## v8: ACI:n proxykäytäntö (15.12.2026)
+
+Käytäntö: ACI-Geno `tieto/PROXYKAYTANTO.md`.
+
+- IP-kohtainen raja (Workers Rate Limiting, `READ_LIMIT`): väliaikaisesti 60 / 60 s, koska WEM tekee noin
+  15–25 kutsua sivulatausta kohti. Tavoite 30 / 60 s, kun WEM lukee välimuistia.
+- Selaimen Origin rajattu `ALLOWED_ORIGINS`-listaan; muu Origin → 403. Pyynnöt ilman Originia sallitaan rajan puitteissa.
+- `size` 1–400, aikaikkuna enintään 31 vrk, `start` ja `end` annetaan yhdessä.
+- `/health` kertoo version ja onko rajoitin käytössä.
+- Virhevastaus ei enää kerro avaimen olemassaoloa tai pituutta.
+- `preview_urls = false`.
+- Puuttuu: avainkohtainen tahdistin (käytännön sääntö 5).
+
+Testit: `npm test` (Node, mockattu Fingrid).

@@ -1,13 +1,34 @@
-// ACI Fingrid Transmission Proxy — v7: inactive-varoitus, ID-kapasiteetit 38/39/44/45/110/113
+// ACI Fingrid Transmission Proxy — v8: ACI:n proxykäytäntö (ACI-Geno tieto/PROXYKAYTANTO.md):
+//   IP-raja 30/60 s, selaimen Origin rajattu, size ≤ 400, aikaikkuna ≤ 31 vrk, /health, ei avaintietoja virheissä
+// v7: inactive-varoitus, ID-kapasiteetit 38/39/44/45/110/113
 // v6: luettelohaku (?catalog= / ?meta=)
 // v5: lisätty DS 245/246 tuuliennuste
 
-const CORS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type',
-  'Content-Type': 'application/json'
-};
+const ALLOWED_ORIGINS_DEFAULT = 'https://aethercontinuity.org,https://www.aethercontinuity.org,https://aethercontinuity.github.io';
+const MAX_SIZE = 400;
+const MAX_WINDOW_MS = 31 * 86400 * 1000;
+
+// CORS-otsakkeet pyyntökohtaisesti: vain sallitut Originit saavat Access-Control-Allow-Originin.
+// Ei moduulitason muuttujaa: samassa isolaatissa ajetaan rinnakkaisia pyyntöjä.
+function corsFor(request, env) {
+  const origin = request.headers.get('Origin');
+  const allowed = (env.ALLOWED_ORIGINS || ALLOWED_ORIGINS_DEFAULT).split(',').map(x => x.trim()).filter(Boolean);
+  const h = { 'Access-Control-Allow-Methods': 'GET, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type',
+              'Content-Type': 'application/json', 'Vary': 'Origin' };
+  if (origin && allowed.includes(origin)) h['Access-Control-Allow-Origin'] = origin;
+  return { h, origin, sallittu: !origin || allowed.includes(origin) };
+}
+
+export async function rajoita(request, env) {
+  if (!env.READ_LIMIT) return true;
+  const ip = request.headers.get('cf-connecting-ip') || 'tuntematon';
+  const { success } = await env.READ_LIMIT.limit({ key: ip });
+  return success;
+}
+
+function virhe(CORS, status, body, extra = {}) {
+  return new Response(JSON.stringify(body), { status, headers: { ...CORS, ...extra } });
+}
 
 const ALLOWED = new Set([
   // NTC kapasiteetit (day-ahead)
@@ -182,7 +203,7 @@ function slim(d) {
   };
 }
 
-async function catalog(url, env) {
+async function catalog(url, env, CORS) {
   const apiKey = env.FINGRID_NEW_API_KEY || '';
   if (!apiKey) {
     return new Response(JSON.stringify({ error: 'No API key configured' }),
@@ -257,24 +278,45 @@ async function catalog(url, env) {
 // otsikko riittää; Cloudflare hoitaa haun ja tallennuksen itse.
 export default {
   async fetch(request, env) {
+    const c = corsFor(request, env);
+    const CORS = c.h;
+    if (!c.sallittu) return virhe(CORS, 403, { error: 'origin not allowed' });
     if (request.method === 'OPTIONS') {
-      return new Response(null, { headers: CORS });
+      return new Response(null, { status: 204, headers: CORS });
     }
+    if (request.method !== 'GET') return virhe(CORS, 405, { error: 'method not allowed' });
 
     const url = new URL(request.url);
+    if (url.pathname === '/health') {
+      return new Response(JSON.stringify({ status: 'ok', service: 'aci-transmission-proxy', version: 'v8',
+        rajoitin: Boolean(env.READ_LIMIT), max_size: MAX_SIZE, max_window_days: 31 }), { headers: CORS });
+    }
+    if (!(await rajoita(request, env))) {
+      return virhe(CORS, 429, { error: 'liikaa pyyntöjä', retry_after_s: 60 }, { 'Retry-After': '60' });
+    }
 
     // Luettelohaku: ?catalog=<hakusana> tai ?meta=<ds>. Ei ALLOWED-rajausta,
     // koska tarkoitus on nimenomaan löytää datasetit ennen kuin niitä
     // lisätään listaan. Vastaus kertoo kunkin kohdalla, palveleeko tämä
     // proxy jo sen dataa (served_by_proxy).
     if (url.searchParams.has('catalog') || url.searchParams.has('meta')) {
-      return catalog(url, env);
+      return catalog(url, env, CORS);
     }
 
     const ds    = Number(url.searchParams.get('ds'));
     const start = url.searchParams.get('start');
     const end   = url.searchParams.get('end');
-    const size  = url.searchParams.get('size') || '168';
+    const size  = Number(url.searchParams.get('size') || '168');
+    if (!Number.isInteger(size) || size < 1 || size > MAX_SIZE) {
+      return virhe(CORS, 400, { error: `size 1–${MAX_SIZE}` });
+    }
+    if (start || end) {
+      const a = Date.parse(start || ''), b = Date.parse(end || '');
+      if (!Number.isFinite(a) || !Number.isFinite(b) || a >= b) {
+        return virhe(CORS, 400, { error: 'start ja end (ISO 8601) pakollisia yhdessä, start < end' });
+      }
+      if (b - a > MAX_WINDOW_MS) return virhe(CORS, 400, { error: 'aikaikkuna enintään 31 vrk' });
+    }
 
     if (!ds || !ALLOWED.has(ds)) {
       return new Response(JSON.stringify({
@@ -308,8 +350,6 @@ export default {
         return new Response(JSON.stringify({
           error: `Fingrid API ${resp.status}`,
           preview: text.slice(0, 200),
-          hasKey: !!apiKey,
-          keyLength: apiKey.length,
           ds
         }), { status: resp.status, headers: CORS });
       }
