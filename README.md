@@ -65,8 +65,7 @@ everything in between (mostly the 15-min series).
 
 Käytäntö: ACI-Geno `tieto/PROXYKAYTANTO.md`.
 
-- IP-kohtainen raja (Workers Rate Limiting, `READ_LIMIT`): väliaikaisesti 60 / 60 s, koska WEM tekee noin
-  15–25 kutsua sivulatausta kohti. Tavoite 30 / 60 s, kun WEM lukee välimuistia.
+- IP-kohtainen raja (Workers Rate Limiting, `READ_LIMIT`): 30 / 60 s (15.12.2026; WEM lukee välimuistia).
 - Selaimen Origin rajattu `ALLOWED_ORIGINS`-listaan; muu Origin → 403. Pyynnöt ilman Originia sallitaan rajan puitteissa.
 - `size` 1–400, aikaikkuna enintään 31 vrk, `start` ja `end` annetaan yhdessä.
 - `/health` kertoo version ja onko rajoitin käytössä.
